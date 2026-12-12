@@ -159,3 +159,14 @@ test("isSafeAccelerator rejects plain and Shift-only combinations", () => {
   assert.equal(isSafeAccelerator("Shift"), false);
   assert.equal(isSafeAccelerator("CommandOrControl+Shift+"), false);
 });
+
+test("macOS preserves Option character input and still records modified physical keys", () => {
+  for (const key of ["Option+E", "Alt+Shift+N", "Alt+Digit1", "Option+Comma", "Alt+Space"]) {
+    assert.equal(isSafeAccelerator(key, true), false, key);
+  }
+  for (const key of ["Command+Option+E", "Control+Alt+E", "Option+F8"]) {
+    assert.equal(isSafeAccelerator(key, true), true, key);
+  }
+  assert.equal(acceleratorFromKeyboardEvent(event("KeyE", { altKey: true }), true), "Alt+E");
+  assert.equal(acceleratorFromKeyboardEvent(event("KeyR", { metaKey: true, ctrlKey: true }), false), null);
+});

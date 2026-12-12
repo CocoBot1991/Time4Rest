@@ -15,6 +15,7 @@ function setup(t, { reducedMotion = false, contextAvailable = true } = {}) {
   const dark = Object.assign(new EventTarget(), { matches: false });
   const doc = Object.assign(new EventTarget(), { hidden: false });
   const frames = new Map();
+  const strokes = [];
   const classList = new Set();
   const counts = { requested: 0, painted: 0, sized: 0, measured: 0 };
   let width = 1;
@@ -22,13 +23,18 @@ function setup(t, { reducedMotion = false, contextAvailable = true } = {}) {
   const ctx = {
     setTransform() {},
     clearRect() { counts.painted++; },
-    createLinearGradient: () => ({ addColorStop() {} }),
+    createLinearGradient: (...points) => ({
+      points, stops: [], addColorStop(offset, color) { this.stops.push([offset, color]); },
+    }),
     createRadialGradient: () => ({ addColorStop() {} }),
     fillRect() { counts.painted++; },
     beginPath() {},
     moveTo() {},
     lineTo() {},
-    stroke() { counts.painted++; },
+    stroke() {
+      counts.painted++;
+      strokes.push({ width: this.lineWidth, gradient: this.strokeStyle });
+    },
   };
   const canvas = {
     getContext: () => contextAvailable ? ctx : null,
@@ -66,7 +72,7 @@ function setup(t, { reducedMotion = false, contextAvailable = true } = {}) {
   });
 
   return {
-    win, doc, motion, dark, frames, canvas, counts,
+    win, doc, motion, dark, frames, canvas, counts, strokes,
     effects: new EdgeEffects(canvas),
     frame(now) {
       assert.equal(frames.size, 1);
@@ -167,4 +173,30 @@ test("switching to snow and rain paints particles on the first frame", (t) => {
   effects.update({ effect: "rain" });
   frame(2000);
   assert.ok(counts.painted > afterSnow + 2, "rain should paint halo and seeded streaks immediately");
+});
+
+test("rain has a soft tail, follows the chosen edge and stops when motion is reduced", (t) => {
+  const { effects, strokes, motion, frames, counts, frame } = setup(t);
+  t.mock.method(Math, "random", () => 0.5);
+  effects.update({ overtime: true, effect: "rain", edge: "top" });
+  frame(1000);
+  const [top] = strokes;
+  const [tailX, tailY, headX, headY] = top.gradient.points;
+  assert.ok(headX > tailX && headY > tailY);
+  assert.ok(top.width >= 0.8 && top.width <= 1.35);
+  assert.deepEqual(top.gradient.stops.map(([offset]) => offset), [0, 0.55, 1]);
+  assert.match(top.gradient.stops[0][1], /,0\.000\)$/);
+  assert.doesNotMatch(top.gradient.stops[2][1], /,0\.000\)$/);
+
+  strokes.length = 0;
+  effects.update({ edge: "bottom" });
+  frame(2000);
+  const [bottom] = strokes;
+  assert.ok(bottom.gradient.points[3] < bottom.gradient.points[1]);
+  motion.matches = true;
+  motion.dispatchEvent(new Event("change"));
+  assert.equal(frames.size, 0);
+  const stopped = counts.painted;
+  effects.update({ overtimeSec: 250 });
+  assert.equal(counts.painted, stopped);
 });

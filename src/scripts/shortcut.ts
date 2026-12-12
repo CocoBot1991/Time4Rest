@@ -94,7 +94,7 @@ export function acceleratorFromKeyboardEvent(
   isMac: boolean,
 ): string | null {
   const key = CODE_TO_KEY[event.code];
-  if (!key) {
+  if (!key || (!isMac && event.metaKey)) {
     return null;
   }
 
@@ -218,11 +218,20 @@ export function formatAccelerator(accelerator: string, isMac: boolean): string[]
  * CommandOrControl / Control / Alt. Plain keys and Shift-only combinations are
  * rejected before they reach the backend.
  */
-export function isSafeAccelerator(accelerator: string): boolean {
+export function isSafeAccelerator(accelerator: string, isMac = false): boolean {
   const parsed = parseAccelerator(accelerator);
   const hasStrongModifier =
     parsed.commandOrControl || parsed.control || parsed.alt;
-  return hasConfiguredKey(accelerator) && hasStrongModifier;
+  if (!parsed.key || !hasConfiguredKey(accelerator) || !hasStrongModifier) return false;
+  if (isMac && parsed.alt && !parsed.commandOrControl && !parsed.control) {
+    const key = parsed.key.toLowerCase();
+    const printable = key.length === 1 || /^(key[a-z]|digit[0-9]|numpad.*)$/.test(key)
+      || ["space", "comma", "period", "slash", "semicolon", "quote", "bracketleft",
+        "bracketright", "backslash", "minus", "equal", "backquote", "intlbackslash", "intlro",
+        "intlyen"].includes(key);
+    if (printable) return false;
+  }
+  return true;
 }
 
 function hasConfiguredKey(accelerator: string): boolean {
