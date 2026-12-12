@@ -2,6 +2,8 @@ import {
   api,
   onConfigChanged,
   onTick,
+  onShortcutCaptured,
+  onShortcutRecordingEnded,
   type AppConfig,
   type Edge,
   type OvertimeEffect,
@@ -76,6 +78,7 @@ const FALLBACK_CONFIG: AppConfig = {
 };
 
 let config: AppConfig = { ...FALLBACK_CONFIG };
+let committedConfig = { ...config };
 let revision = 0;
 let saveTimer: number | undefined;
 let saving = false;
@@ -83,7 +86,8 @@ let dirty = false;
 
 let recordingKey: ShortcutKey | null = null;
 let recordingButton: HTMLButtonElement | null = null;
-let recordingPending = false;
+let recordingSession = 0;
+let recordingReady = false;
 
 function setStatus(message: string): void {
   saveStatus.textContent = message;
@@ -204,8 +208,9 @@ function renderConfig(): void {
   }
   markPreset();
 
-  renderShortcutInput(resetShortcutInput, config.reset_shortcut);
-  renderShortcutInput(toggleShortcutInput, config.toggle_hide_shortcut);
+  for (const key of Object.keys(shortcutInputs) as ShortcutKey[]) {
+    if (key !== recordingKey) renderShortcutInput(shortcutInputs[key], config[key]);
+  }
   autostartCheckbox.checked = config.launch_at_login;
 }
 
@@ -239,6 +244,7 @@ async function save(): Promise<void> {
 
   try {
     const saved = await api.updateConfig(request);
+    committedConfig = { ...saved };
     if (requestRevision === revision) {
       config = saved;
       renderConfig();
@@ -248,6 +254,16 @@ async function save(): Promise<void> {
   } catch (error) {
     console.error("Time4Rest settings failed to save", error);
     setStatus("保存失败");
+    for (const key of Object.keys(shortcutInputs) as ShortcutKey[]) {
+      if (request[key] === committedConfig[key] || config[key] !== request[key]) continue;
+      config[key] = committedConfig[key];
+      if (key !== recordingKey) renderShortcutInput(shortcutInputs[key], config[key]);
+      if (!recordingKey) {
+        setRecordHint(typeof error === "string" && /^(快捷键|两个操作|Option)/.test(error)
+          ? error
+          : "快捷键未保存，已保留原组合。");
+      }
+    }
   } finally {
     saving = false;
     if (dirty) {
@@ -304,8 +320,7 @@ function setRecordingUi(active: boolean): void {
     button.classList.toggle("is-recording", isActive);
     button.setAttribute("aria-pressed", String(isActive));
     button.textContent = isActive ? "录制中…" : "录制";
-    button.disabled = active && !isActive;
-  }
+    }
   for (const [key, input] of Object.entries(shortcutInputs) as [
     ShortcutKey,
     HTMLInputElement,
@@ -332,6 +347,7 @@ function detachRecordingListeners(): void {
   document.removeEventListener("keyup", onRecordingKeyUp, true);
   document.removeEventListener("focusout", onRecordingFocusOut, true);
   window.removeEventListener("blur", onWindowBlur);
+  window.removeEventListener("pagehide", onWindowBlur);
   document.removeEventListener("visibilitychange", onVisibilityChange);
 }
 
@@ -339,6 +355,7 @@ function clearRecordingState(): void {
   detachRecordingListeners();
   recordingKey = null;
   recordingButton = null;
+  recordingReady = false;
   setRecordingUi(false);
   setRecordHint(null);
 }
@@ -347,79 +364,60 @@ async function startRecording(
   key: ShortcutKey,
   button: HTMLButtonElement,
 ): Promise<void> {
-  if (recordingKey || recordingPending) {
-    return;
-  }
-  recordingPending = true;
+  cancelRecording();
   button.focus();
-  setRecordHint(null);
+  const session = ++recordingSession;
+  recordingKey = key;
+  recordingButton = button;
+  setRecordingUi(true);
+  document.addEventListener("keydown", onRecordingKeyDown, true);
+  document.addEventListener("keyup", onRecordingKeyUp, true);
+  document.addEventListener("focusout", onRecordingFocusOut, true);
+  window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("pagehide", onWindowBlur);
+  document.addEventListener("visibilitychange", onVisibilityChange);
 
   try {
-    const status = await api.setShortcutRecording(true);
-    if (status.reset_error || status.toggle_error) {
-      await api.setShortcutRecording(false).catch(() => undefined);
-      setRecordHint("无法暂停全局快捷键，请稍后重试。");
-      return;
+    if (!await shortcutListeners) throw new Error("Shortcut listeners unavailable");
+    if (session !== recordingSession || !recordingKey) return;
+    await api.setShortcutRecording(true, session);
+    if (session === recordingSession && recordingKey) {
+      recordingReady = true;
+      if (!document.hasFocus() || document.hidden || document.activeElement !== button) {
+        cancelRecording();
+      }
     }
-    if (!document.hasFocus() || document.activeElement !== button) {
-      await api.setShortcutRecording(false).catch(() => undefined);
-      return;
-    }
-
-    recordingKey = key;
-    recordingButton = button;
-    setRecordingUi(true);
-    button.focus();
-    document.addEventListener("keydown", onRecordingKeyDown, true);
-    document.addEventListener("keyup", onRecordingKeyUp, true);
-    document.addEventListener("focusout", onRecordingFocusOut, true);
-    window.addEventListener("blur", onWindowBlur);
-    document.addEventListener("visibilitychange", onVisibilityChange);
   } catch (error) {
-    console.error("Time4Rest failed to suspend shortcuts", error);
-    setRecordHint("无法暂停全局快捷键，请稍后重试。");
-  } finally {
-    recordingPending = false;
+    if (session === recordingSession && recordingKey) {
+      cancelRecording();
+      setRecordHint("无法开始录制全局快捷键，请稍后重试。");
+    }
+    console.error("Time4Rest failed to start shortcut capture", error);
   }
 }
 
-async function cancelRecording(): Promise<void> {
-  if (!recordingKey) {
-    return;
-  }
+function cancelRecording(): void {
+  if (!recordingKey) return;
   clearRecordingState();
-  try {
-    const status = await api.setShortcutRecording(false);
-    if (status.reset_error || status.toggle_error) {
-      setRecordHint("恢复全局快捷键失败；关闭设置时会再次重试。");
-    }
-  } catch (error) {
-    console.error("Time4Rest failed to restore shortcuts", error);
-    setRecordHint("恢复全局快捷键失败；关闭设置时会再次重试。");
-  }
+  void api.setShortcutRecording(false, recordingSession).catch((error: unknown) => {
+    console.error("Time4Rest failed to end shortcut capture", error);
+  });
 }
 
-async function finishRecording(accelerator: string): Promise<void> {
+function finishRecording(accelerator: string): void {
   const key = recordingKey;
-  if (!key) {
+  if (!key) return;
+  if (!isSafeAccelerator(accelerator, isMac)) {
+    setRecordHint(isMac
+      ? "请使用 Command 或 Control；Option 加字母、数字或标点会影响文字输入。"
+      : "快捷键需包含 Ctrl 或 Alt；仅 Shift 不能作为全局快捷键。");
     return;
   }
-  clearRecordingState();
 
-  let restored = true;
-  try {
-    const status = await api.setShortcutRecording(false);
-    restored = !status.reset_error && !status.toggle_error;
-  } catch (error) {
-    restored = false;
-    console.error("Time4Rest failed to restore shortcuts", error);
-  }
-
+  cancelRecording();
+  if (config[key] === accelerator) return;
   config[key] = accelerator;
   renderShortcutInput(shortcutInputs[key], accelerator);
-  if (!restored) {
-    setRecordHint("快捷键已录入；保存配置时会重试恢复全局注册。");
-  }
   touch(0);
 }
 
@@ -434,6 +432,7 @@ function onRecordingKeyDown(event: KeyboardEvent): void {
     void cancelRecording();
     return;
   }
+  if (!recordingReady || event.repeat || event.isComposing) return;
   if (isModifierCode(event.code)) {
     renderLiveModifiers(event);
     return;
@@ -444,11 +443,7 @@ function onRecordingKeyDown(event: KeyboardEvent): void {
     setRecordHint("暂不支持该按键，请使用字母、数字、F1–F12、方向键或常用标点。");
     return;
   }
-  if (!isSafeAccelerator(accelerator)) {
-    setRecordHint("快捷键需包含 Command/Ctrl 或 Alt；仅 Shift 不能作为全局快捷键。");
-    return;
-  }
-  void finishRecording(accelerator);
+  finishRecording(accelerator);
 }
 
 function onRecordingKeyUp(event: KeyboardEvent): void {
@@ -479,9 +474,11 @@ function bindAccelerator(
 ): void {
   input.addEventListener("change", () => {
     const value = input.value.trim();
-    if (!value || !isSafeAccelerator(value)) {
+    if (!value || !isSafeAccelerator(value, isMac)) {
       renderShortcutInput(input, config[key]);
-      setRecordHint("快捷键需包含 Command/Ctrl 或 Alt；仅 Shift 不能作为全局快捷键。");
+      setRecordHint(isMac
+        ? "请使用 Command 或 Control；Option 加字母、数字或标点会影响文字输入。"
+        : "快捷键需包含 Ctrl 或 Alt；仅 Shift 不能作为全局快捷键。");
       return;
     }
     config[key] = value;
@@ -550,7 +547,7 @@ for (const button of recordButtons) {
     }
     if (recordingKey === key) {
       void cancelRecording();
-    } else if (!recordingKey) {
+    } else {
       void startRecording(key, button);
     }
   });
@@ -579,23 +576,26 @@ autostartCheckbox.addEventListener("change", () => {
 });
 
 closeButton.addEventListener("click", () => {
+  cancelRecording();
   void api.hideSettingsWindow();
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") {
+  if (event.key !== "Escape" || event.repeat) {
     return;
   }
   if (document.activeElement instanceof HTMLInputElement) {
     document.activeElement.blur();
     return;
   }
+  cancelRecording();
   void api.hideSettingsWindow();
 });
 
 async function load(): Promise<void> {
   try {
     config = await api.getConfig();
+    committedConfig = { ...config };
     renderConfig();
     renderCount(await api.getState());
     await refreshShortcutStatus();
@@ -605,14 +605,11 @@ async function load(): Promise<void> {
       if (saving || saveTimer !== undefined) {
         return;
       }
-      if (recordingKey) {
-        void cancelRecording();
-        return;
-      }
       if (document.activeElement instanceof HTMLInputElement) {
         return;
       }
       config = next;
+      committedConfig = { ...next };
       renderConfig();
       void refreshShortcutStatus();
     });
@@ -621,5 +618,14 @@ async function load(): Promise<void> {
     setStatus("本地服务未就绪");
   }
 }
+
+const shortcutListeners = Promise.all([
+  onShortcutCaptured(({ session, accelerator }) => {
+    if (recordingKey && session === recordingSession) finishRecording(accelerator);
+  }),
+  onShortcutRecordingEnded((session) => {
+    if (recordingKey && session === recordingSession) clearRecordingState();
+  }),
+]).then(() => true, () => false);
 
 void load();

@@ -36,7 +36,13 @@ pub fn run() {
                 let _ = app.run_on_main_thread(move || window::show_settings(&handle));
             }
         }))
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    hotkey::handle_event(app, *shortcut, event.state())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--silent"]),
@@ -51,13 +57,28 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() == "settings" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    // Closing the settings panel hides it; the tray keeps the
-                    // process (and the rhythm bar) alive. Always finish any
-                    // in-flight shortcut recording before hiding.
-                    api.prevent_close();
-                    actions::restore_global_shortcuts(window.app_handle());
-                    let _ = window.hide();
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        // Closing the settings panel hides it; the tray keeps the
+                        // process (and the rhythm bar) alive. Always finish any
+                        // in-flight shortcut recording before hiding.
+                        api.prevent_close();
+                        hotkey::cancel_recording(window.app_handle());
+                        let _ = window.hide();
+                    }
+                    tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed => {
+                        hotkey::cancel_recording(window.app_handle());
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .on_page_load(|webview, payload| {
+            if webview.label() == "settings"
+                && payload.event() == tauri::webview::PageLoadEvent::Started
+            {
+                if let Some(state) = webview.try_state::<state::AppState>() {
+                    state.lock().reset_shortcut_recording();
                 }
             }
         })
@@ -73,9 +94,17 @@ pub fn run() {
             commands::set_shortcut_recording,
         ]);
 
-    if let Err(error) = builder.run(tauri::generate_context!()) {
-        eprintln!("Time4Rest failed to start: {error}");
-        std::process::exit(1);
+    match builder.build(tauri::generate_context!()) {
+        Ok(app) => app.run(|_, _event| {
+            #[cfg(target_os = "macos")]
+            if matches!(_event, tauri::RunEvent::Exit) {
+                hotkey::macos::shutdown();
+            }
+        }),
+        Err(error) => {
+            eprintln!("Time4Rest failed to start: {error}");
+            std::process::exit(1);
+        }
     }
 }
 
@@ -104,6 +133,10 @@ fn start(app: &tauri::AppHandle) -> tauri::Result<()> {
     tray::setup(app, &snapshot, &config)?;
     window::set_bar_visible(app, true)?;
 
+    #[cfg(target_os = "macos")]
+    if let Err(error) = hotkey::macos::initialize(app) {
+        eprintln!("Time4Rest failed to initialize macOS shortcuts: {error}");
+    }
     let shortcut_status = hotkey::install(app, &config);
     app.state::<state::AppState>().lock().shortcut_status = shortcut_status;
     autostart::apply(app, config.launch_at_login);

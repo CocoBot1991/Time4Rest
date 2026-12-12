@@ -11,7 +11,7 @@
     "tauri": "tauri",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
     "check": "cargo check --manifest-path src-tauri/Cargo.toml",
-    "test:shortcut": "node --test --experimental-strip-types src/scripts/shortcut.test.ts"
+    "test:shortcut": "node --test --experimental-strip-types src/scripts/shortcut.test.ts tests/shortcut-recorder.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

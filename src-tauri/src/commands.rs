@@ -2,11 +2,15 @@
 //! `get_shortcut_status` is an additive read-only helper for the inline
 //! conflict hint in the settings panel.
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::{
-    actions, autostart, config::AppConfig, hotkey::ShortcutStatus, state::AppState,
-    timer::TimerSnapshot, tray, window,
+    actions, autostart,
+    config::AppConfig,
+    hotkey::{self, ShortcutStatus},
+    state::AppState,
+    timer::TimerSnapshot,
+    tray, window,
 };
 
 #[tauri::command]
@@ -26,18 +30,18 @@ pub fn update_config(
     patch: AppConfig,
 ) -> Result<AppConfig, String> {
     let config = patch.normalized();
-    let (previous, update_result) = {
-        let mut core = state.lock();
-        let previous = core.config.clone();
-        let update_result = core.update_config(config.clone());
-        (previous, update_result)
+    let (previous, shortcut_status) = {
+        let core = state.lock();
+        (core.config.clone(), core.shortcut_status.clone())
     };
-
-    // A recording session may have suspended shortcuts before this save, and
-    // a damaged config may have left them unregistered. Reinstall every time as
-    // the authoritative recovery path, including when persistence itself fails.
-    actions::restore_global_shortcuts(&app);
-    update_result.map_err(|error| error.to_string())?;
+    hotkey::update(&app, &previous, &config, &shortcut_status, |status| {
+        let mut core = state.lock();
+        core.update_config(config.clone())
+            .map_err(|error| error.to_string())?;
+        core.shortcut_status = status;
+        hotkey::retain_pressed_bindings(&mut core);
+        Ok(())
+    })?;
 
     if previous.launch_at_login != config.launch_at_login {
         autostart::apply(&app, config.launch_at_login);
@@ -68,17 +72,33 @@ pub fn toggle_visibility(app: AppHandle) -> TimerSnapshot {
 }
 
 #[tauri::command]
-pub fn set_shortcut_recording(app: AppHandle, recording: bool) -> ShortcutStatus {
-    if recording {
-        actions::begin_global_shortcut_recording(&app)
-    } else {
-        actions::restore_global_shortcuts(&app)
+pub fn set_shortcut_recording(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, AppState>,
+    recording: bool,
+    session: Option<u64>,
+) -> Result<ShortcutStatus, String> {
+    if window.label() != "settings" {
+        return Err("Shortcut recording requires the settings window".into());
     }
+    if recording && !hotkey::settings_focused(&app) {
+        return Err("Shortcut recording requires focus".into());
+    }
+    let mut core = state.lock();
+    if recording {
+        if !core.begin_shortcut_recording(session) {
+            return Err("Shortcut recording already ended".into());
+        }
+    } else {
+        core.finish_shortcut_recording(session);
+    }
+    Ok(core.shortcut_status.clone())
 }
 
 #[tauri::command]
 pub fn hide_settings_window(app: AppHandle) {
-    actions::restore_global_shortcuts(&app);
+    hotkey::cancel_recording(&app);
     window::hide_settings(&app);
 }
 

@@ -46,9 +46,21 @@ export const api = {
   toggleVisibility: () => invoke<TimerSnapshot>("toggle_visibility"),
   hideSettingsWindow: () => invoke<void>("hide_settings_window"),
   getShortcutStatus: () => invoke<ShortcutStatus>("get_shortcut_status"),
-  setShortcutRecording: (recording: boolean) =>
-    invoke<ShortcutStatus>("set_shortcut_recording", { recording }),
+  setShortcutRecording: (recording: boolean, session: number) =>
+    invoke<ShortcutStatus>("set_shortcut_recording", { recording, session }),
 };
+
+export function onShortcutCaptured(
+  handler: (capture: { session: number; accelerator: string }) => void,
+): Promise<UnlistenFn> {
+  return listen<{ session: number; accelerator: string }>("shortcut:captured", (event) =>
+    handler(event.payload),
+  );
+}
+
+export function onShortcutRecordingEnded(handler: (session: number) => void): Promise<UnlistenFn> {
+  return listen<number>("shortcut:recording-ended", (event) => handler(event.payload));
+}
 
 export function onTick(
   handler: (snapshot: TimerSnapshot) => void,

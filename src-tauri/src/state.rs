@@ -1,6 +1,7 @@
 //! Application-wide shared state.
 
 use std::{
+    collections::HashSet,
     io,
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -21,23 +22,40 @@ pub struct CoreState {
     pub shortcut_status: ShortcutStatus,
     storage: Storage,
     pending_stats: Option<DailyStats>,
-    shortcut_recording: bool,
+    pub shortcut_recording: Option<u64>,
+    last_shortcut_session: u64,
+    pub pressed_shortcuts: HashSet<u32>,
 }
 
 impl CoreState {
-    pub fn begin_shortcut_recording(&mut self, status: ShortcutStatus) {
-        self.shortcut_recording = true;
-        self.shortcut_status = status;
+    pub fn begin_shortcut_recording(&mut self, session: Option<u64>) -> bool {
+        if let Some(session) = session {
+            if session <= self.last_shortcut_session {
+                return false;
+            }
+            self.last_shortcut_session = session;
+        }
+        self.shortcut_recording = Some(session.unwrap_or(0));
+        true
     }
 
-    pub fn finish_shortcut_recording(&mut self, status: ShortcutStatus) {
-        self.shortcut_recording = false;
-        self.shortcut_status = status;
+    pub fn finish_shortcut_recording(&mut self, session: Option<u64>) {
+        let Some(session) = session else {
+            self.shortcut_recording = None;
+            return;
+        };
+        self.last_shortcut_session = self.last_shortcut_session.max(session);
+        if self
+            .shortcut_recording
+            .is_some_and(|active| active <= session)
+        {
+            self.shortcut_recording = None;
+        }
     }
 
-    #[cfg(test)]
-    pub fn is_shortcut_recording(&self) -> bool {
-        self.shortcut_recording
+    pub fn reset_shortcut_recording(&mut self) {
+        self.shortcut_recording = None;
+        self.last_shortcut_session = 0;
     }
 
     pub fn update_config(&mut self, config: AppConfig) -> io::Result<()> {
@@ -101,7 +119,9 @@ impl AppState {
                 storage,
                 shortcut_status,
                 pending_stats: None,
-                shortcut_recording: false,
+                shortcut_recording: None,
+                last_shortcut_session: 0,
+                pressed_shortcuts: HashSet::new(),
             }),
         }
     }
@@ -226,36 +246,27 @@ mod tests {
     }
 
     #[test]
-    fn shortcut_recording_is_idempotent_and_close_can_force_restore() {
+    fn ending_a_stale_slot_does_not_cancel_the_current_recording() {
         let dir = tempfile::tempdir().unwrap();
         let storage = Storage::new(dir.path());
         let now = Instant::now();
         let today = NaiveDate::from_ymd_opt(2026, 12, 9).unwrap();
         let state = fixture(storage, now, today);
 
-        assert!(!state.lock().is_shortcut_recording());
-        state
-            .lock()
-            .begin_shortcut_recording(ShortcutStatus::default());
-        state
-            .lock()
-            .begin_shortcut_recording(ShortcutStatus::default());
-        assert!(state.lock().is_shortcut_recording());
-
-        let installed = ShortcutStatus {
-            reset_registered: true,
-            toggle_registered: true,
-            reset_error: None,
-            toggle_error: None,
-        };
-        state.lock().finish_shortcut_recording(installed.clone());
-        assert!(!state.lock().is_shortcut_recording());
-        assert_eq!(state.lock().shortcut_status, installed);
-
-        // Hiding/closing the panel may run the recovery path more than once.
-        state.lock().finish_shortcut_recording(installed.clone());
-        assert!(!state.lock().is_shortcut_recording());
-        assert_eq!(state.lock().shortcut_status, installed);
+        let mut core = state.lock();
+        assert!(core.begin_shortcut_recording(Some(1)));
+        assert!(core.begin_shortcut_recording(Some(2)));
+        core.finish_shortcut_recording(Some(1));
+        assert_eq!(core.shortcut_recording, Some(2));
+        core.finish_shortcut_recording(Some(2));
+        assert_eq!(core.shortcut_recording, None);
+        core.finish_shortcut_recording(Some(3));
+        assert!(!core.begin_shortcut_recording(Some(3)));
+        assert!(!core.begin_shortcut_recording(Some(2)));
+        assert!(core.begin_shortcut_recording(Some(4)));
+        core.finish_shortcut_recording(None);
+        core.finish_shortcut_recording(None);
+        assert_eq!(core.shortcut_recording, None);
     }
 
     #[test]
