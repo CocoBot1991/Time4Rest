@@ -4,6 +4,11 @@
   <p><strong>零弹窗 · 零声音 · 纯本地</strong> 的 macOS &amp; Windows 桌面静默节律条</p>
   <p>用屏幕边缘的极细渐进色带和超时微粒子，在不打断心流的前提下提醒你起身活动、喝水与护眼。</p>
   <p>
+    <strong>简体中文</strong>
+    &nbsp;·&nbsp;
+    <a href="README.en.md">English</a>
+  </p>
+  <p>
     <a href="https://github.com/CocoBot1991/Time4Rest/releases/latest"><strong>下载最新版本 (macOS / Windows)</strong></a>
     &nbsp;·&nbsp;
     <a href="#3-步上手">3 步上手</a>
