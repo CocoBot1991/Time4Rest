@@ -4,7 +4,7 @@
   <p><strong>零弹窗 · 零声音 · 纯本地</strong> 的 macOS &amp; Windows 桌面静默节律条</p>
   <p>用屏幕边缘的极细渐进色带和超时微粒子，在不打断心流的前提下提醒你起身活动、喝水与护眼。</p>
   <p>
-    <a href="https://github.com/Lvgengshan/Time4Rest/releases/latest"><strong>下载最新版本 (macOS / Windows)</strong></a>
+    <a href="https://github.com/CocoBot1991/Time4Rest/releases/latest"><strong>下载最新版本 (macOS / Windows)</strong></a>
     &nbsp;·&nbsp;
     <a href="#3-步上手">3 步上手</a>
     &nbsp;·&nbsp;
@@ -46,7 +46,7 @@
 
 ## 下载与安装
 
-前往 [**Releases 页面**](https://github.com/Lvgengshan/Time4Rest/releases/latest) 下载最新版本：
+前往 [**Releases 页面**](https://github.com/CocoBot1991/Time4Rest/releases/latest) 下载最新版本：
 
 - **macOS（Apple Silicon & Intel 通用版）**：下载 `.dmg` 拖入 `Applications`。首次打开如提示“无法验证开发者”，前往 **系统设置 → 隐私与安全性 → 仍要打开**（若提示“已损坏”，在终端运行 `xattr -cr /Applications/Time4Rest.app`）。
 - **Windows 10 / 11（64 位）**：下载 `.msi` 或 `.exe` 直接安装（已内嵌离线 WebView2，无需联网）。
