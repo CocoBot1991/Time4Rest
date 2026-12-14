@@ -65,6 +65,15 @@ Grab the latest release from the [**Releases page**](https://github.com/CocoBot1
 
 > **Privacy Guarantee**: No accounts, no network requests, no telemetry, no popups, no screen locking. Config and daily counts stay strictly on your machine.
 
+## AI Model Collaboration & Credits
+
+| Model | Role |
+| :--- | :--- |
+| **Gemini 4 Neon** | Project planning & coordination |
+| **DeepSeek-V4.1-Flash** | Code implementation |
+| **Claude Sonnet 5.5** | UI & visual polish |
+| **Codex GPT-6.2 Sol** | Adversarial testing & audit |
+
 <details>
 <summary>Developers: Build from Source</summary>
 

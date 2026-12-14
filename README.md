@@ -65,6 +65,15 @@
 
 > **隐私承诺**：无账号、零联网、不做弹窗与锁屏，配置与计数仅保存在本机。
 
+## AI 模型协作与贡献
+
+| 模型 | 角色 |
+| :--- | :--- |
+| **Gemini 4 Neon** | 项目规划与统筹 |
+| **DeepSeek-V4.1-Flash** | 代码实现 |
+| **Claude Sonnet 5.5** | UI 美化 |
+| **Codex GPT-6.2 Sol** | 对抗性检验 |
+
 <details>
 <summary>开发者：从源码构建</summary>
 
